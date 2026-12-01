@@ -1440,6 +1440,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       <button id="audio-toggle" title="Toggle Web Audio synthesizer chimes">🔊 Chimes: ON</button>
       <button id="test-preheat-btn" title="Preview Preheat Complete chime">🔔 Test Preheat</button>
       <button id="test-drop-btn" title="Preview Target Reached Drop alarm">🚨 Test Drop</button>
+      <select id="usb-mode-select" title="USB Host / Simulation Mode" style="background:#262936;color:#f3f4f6;border:1px solid #374151;border-radius:6px;padding:6px 10px;font-family:inherit;font-size:0.85rem;cursor:pointer;">
+        <option value="AUTO">USB: Auto</option>
+        <option value="FORCE_HOST">USB: Force Host</option>
+        <option value="SIMULATED">USB: Simulated</option>
+      </select>
       <div id="roast-clock" class="clock-badge">00:00</div>
       <div id="cycle-badge" class="badge">WAITING</div>
     </div>
@@ -1814,12 +1819,13 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     plotLine(p => p.drum_ror_c_min, -5, 30, '#f59e0b');
   }
 
-  async function sendCmd(action) {
+  async function sendCmd(action, value) {
     try {
+      const body = value !== undefined ? { action, value } : { action };
       await fetch('/api/command', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action })
+        body: JSON.stringify(body)
       });
     } catch (e) {
       console.error('Command error:', e);
@@ -1829,6 +1835,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   document.querySelectorAll('.cmd-btn').forEach(btn => {
     btn.addEventListener('click', () => sendCmd(btn.dataset.action));
   });
+
+  const usbModeSel = document.getElementById('usb-mode-select');
+  if (usbModeSel) {
+    usbModeSel.addEventListener('change', () => sendCmd('usb_mode', usbModeSel.value));
+  }
 
   function evaluateAlerts(d) {
     // 1. Preheat Complete detection (transition into CHARGE / 0x04)
@@ -2233,7 +2244,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       document.getElementById('inlet').textContent =
         `Inlet: ${(d.inlet_temp_c || 0).toFixed(1)} °C | ΔP: ${(d.diff_pressure_pa || 0).toFixed(1)} Pa`;
       document.getElementById('energy').textContent = `${(d.energy_used_wh || 0).toFixed(1)} Wh`;
-      document.getElementById('mode').textContent = `Source: ${d.mode} (${d.model || 'Bullet'})`;
+      const usbDiag = d.usb_status ? ` [${d.usb_status}]` : '';
+      document.getElementById('mode').textContent = `Source: ${d.mode} (${d.model || 'Bullet'})${usbDiag}`;
+      if (d.usb_mode_pref && usbModeSel && usbModeSel.value !== d.usb_mode_pref) {
+        usbModeSel.value = d.usb_mode_pref;
+      }
 
       // Update Bean Roast Stage label & segment bar
       const stageLabelEl = document.getElementById('roast-stage-label');

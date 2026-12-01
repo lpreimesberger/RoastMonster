@@ -55,6 +55,8 @@ struct BulletState {
     const char* model              = "Simulated Aillio Bullet R2";
     uint8_t     protocol           = 2;
     bool        allow_write        = false;
+    const char* usb_mode_pref      = "AUTO";           // "AUTO", "FORCE_HOST", "SIMULATED"
+    char        usb_status[48]     = "INIT";           // Live USB Host diagnostic status
 
     uint8_t     cycle_id           = 0x00;
     const char* cycle              = "OFF";
@@ -707,7 +709,7 @@ inline bool encode_command(const std::string& action, int value, bool has_value,
  *        BulletSpy web dashboard (/ws and /api/state).
  */
 inline std::string state_to_json(const BulletState& st) {
-    char buf[2048];
+    char buf[2560];
     std::snprintf(
         buf, sizeof(buf),
         "{"
@@ -716,6 +718,8 @@ inline std::string state_to_json(const BulletState& st) {
         "\"model\":\"%s\","
         "\"protocol\":%u,"
         "\"allow_write\":%s,"
+        "\"usb_mode_pref\":\"%s\","
+        "\"usb_status\":\"%s\","
         "\"cycle_id\":%u,"
         "\"cycle\":\"%s\","
         "\"roast_clock\":\"%s\","
@@ -770,6 +774,8 @@ inline std::string state_to_json(const BulletState& st) {
         st.model,
         st.protocol,
         st.allow_write ? "true" : "false",
+        st.usb_mode_pref,
+        st.usb_status,
         st.cycle_id,
         st.cycle,
         st.roast_clock,

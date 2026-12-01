@@ -80,10 +80,13 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         state_.timestamp_sec = now_sec;
 
-        if (!device_connected_) {
+        if (force_simulated_ || !device_connected_) {
             state_.mode     = "SIMULATED";
             state_.model    = "Simulated Aillio Bullet R2";
             state_.protocol = 2;
+            if (force_simulated_) {
+                std::snprintf(state_.usb_status, sizeof(state_.usb_status), "FORCED_SIM");
+            }
             if (state_.cycle_id == 0x00 && state_.heater_power == 0) {
                 state_.cycle_id     = 0x06;
                 state_.heater_power = 7;
@@ -154,12 +157,49 @@ public:
         state_.target_drop_c = target_c;
     }
 
+    void set_usb_mode_pref(const char* pref) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (std::strcmp(pref, "FORCE_HOST") == 0) {
+            state_.usb_mode_pref = "FORCE_HOST";
+            force_simulated_     = false;
+            usb_host_enabled_    = true;
+        } else if (std::strcmp(pref, "SIMULATED") == 0) {
+            state_.usb_mode_pref = "SIMULATED";
+            force_simulated_     = true;
+        } else {
+            state_.usb_mode_pref = "AUTO";
+            force_simulated_     = false;
+        }
+    }
+
+    void force_start_usb_host_tasks() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            usb_host_enabled_ = true;
+            force_simulated_  = false;
+        }
+        start_usb_host_tasks();
+    }
+
+    bool usb_tasks_started() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return usb_tasks_started_;
+    }
+
+    void set_usb_status(const char* status) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!device_connected_) {
+            std::snprintf(state_.usb_status, sizeof(state_.usb_status), "%s", status);
+        }
+    }
+
 private:
     std::mutex mutex_;
     BulletState state_;
     bool usb_host_enabled_  = true;
     bool usb_tasks_started_ = false;
     bool device_connected_  = false;
+    bool force_simulated_   = false;
     uint32_t poll_counter_  = 0;
     std::vector<std::vector<uint8_t>> cmd_queue_;
 
@@ -187,10 +227,15 @@ private:
             .skip_phy_setup = false,
             .intr_flags = ESP_INTR_FLAG_LEVEL1,
         };
-        if (usb_host_install(&host_cfg) != ESP_OK) {
+        esp_err_t err = usb_host_install(&host_cfg);
+        if (err != ESP_OK) {
+            char msg[48];
+            std::snprintf(msg, sizeof(msg), "USB_INSTALL_ERR_%d", static_cast<int>(err));
+            set_usb_status(msg);
             vTaskDelete(nullptr);
             return;
         }
+        set_usb_status("USB_HOST_WAITING");
         while (true) {
             uint32_t event_flags = 0;
             usb_host_lib_handle_events(pdMS_TO_TICKS(50), &event_flags);
@@ -233,6 +278,7 @@ private:
             },
         };
         if (usb_host_client_register(&client_cfg, &client_hdl_) != ESP_OK) {
+            set_usb_status("USB_CLIENT_ERR");
             vTaskDelete(nullptr);
             return;
         }
@@ -247,16 +293,21 @@ private:
 
     void on_device_attached(uint8_t dev_addr) {
         if (usb_host_device_open(client_hdl_, dev_addr, &dev_hdl_) != ESP_OK) {
+            set_usb_status("USB_OPEN_ERR");
             return;
         }
         const usb_device_desc_t* desc = nullptr;
         if (usb_host_get_device_descriptor(dev_hdl_, &desc) != ESP_OK || !desc) {
             usb_host_device_close(client_hdl_, dev_hdl_);
             dev_hdl_ = nullptr;
+            set_usb_status("USB_DESC_ERR");
             return;
         }
 
         if (desc->idVendor != AILLIO_VID) {
+            char msg[48];
+            std::snprintf(msg, sizeof(msg), "OTHER_VID_%04X_%04X", desc->idVendor, desc->idProduct);
+            set_usb_status(msg);
             usb_host_device_close(client_hdl_, dev_hdl_);
             dev_hdl_ = nullptr;
             return;
@@ -270,6 +321,7 @@ private:
         std::lock_guard<std::mutex> lock(mutex_);
         device_connected_ = true;
         state_.mode = "LIVE_USB";
+        std::snprintf(state_.usb_status, sizeof(state_.usb_status), "LIVE_USB_%04X", desc->idProduct);
         if (desc->idProduct == PID_BULLET_R2) {
             state_.protocol = 2;
             state_.model    = "Aillio Bullet R2";
@@ -285,6 +337,7 @@ private:
     void on_device_detached() {
         std::lock_guard<std::mutex> lock(mutex_);
         device_connected_ = false;
+        std::snprintf(state_.usb_status, sizeof(state_.usb_status), "USB_DETACHED_WAITING");
         if (dev_hdl_) {
             usb_host_interface_release(client_hdl_, dev_hdl_, AILLIO_INTERFACE);
             usb_host_device_close(client_hdl_, dev_hdl_);

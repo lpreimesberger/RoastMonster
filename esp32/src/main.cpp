@@ -51,6 +51,21 @@ static uint32_t g_last_sensor_ms       = 0;
 static uint32_t g_last_sd_log_ms       = 0;
 static bool     g_last_key_state       = HIGH;
 static bool     g_pc_usb_host_detected = false;
+static String   g_usb_mode_pref        = "AUTO";
+
+static void apply_usb_mode_pref(const String& pref) {
+    if (pref == "FORCE_HOST") {
+        g_usb_mode_pref = "FORCE_HOST";
+        g_bullet.set_usb_mode_pref("FORCE_HOST");
+        g_bullet.force_start_usb_host_tasks();
+    } else if (pref == "SIMULATED") {
+        g_usb_mode_pref = "SIMULATED";
+        g_bullet.set_usb_mode_pref("SIMULATED");
+    } else {
+        g_usb_mode_pref = "AUTO";
+        g_bullet.set_usb_mode_pref("AUTO");
+    }
+}
 
 static void check_pc_usb_host_latch() {
     if (USB_SERIAL_JTAG.int_raw.sof_int_raw ||
@@ -80,6 +95,11 @@ static void on_ws_event(AsyncWebSocket* /*server*/, AsyncWebSocketClient* client
             JsonDocument doc;
             if (deserializeJson(doc, data, len) == DeserializationError::Ok) {
                 const char* action = doc["action"] | "";
+                if (std::strcmp(action, "usb_mode") == 0) {
+                    const char* mode_val = doc["value"] | "AUTO";
+                    apply_usb_mode_pref(String(mode_val));
+                    return;
+                }
                 bool has_val = !doc["value"].isNull();
                 int val = doc["value"] | 0;
                 std::vector<std::string> pkts;
@@ -203,6 +223,18 @@ static void setup_http_routes() {
                 return;
             }
             const char* action = doc["action"] | "";
+            if (std::strcmp(action, "usb_mode") == 0) {
+                const char* mode_val = doc["value"] | "AUTO";
+                apply_usb_mode_pref(String(mode_val));
+                JsonDocument res;
+                res["ok"]     = true;
+                res["action"] = "usb_mode";
+                res["value"]  = g_usb_mode_pref;
+                String out;
+                serializeJson(res, out);
+                req->send(200, "application/json", out);
+                return;
+            }
             bool has_val = !doc["value"].isNull();
             int val = doc["value"] | 0;
 
@@ -325,9 +357,21 @@ void loop() {
     }
 
     // Only switch USB pins (GPIO19/20) to USB Host Mode when NO PC USB host enumerated us at boot
-    // and NOT in SoftAP setup mode.
-    if (now_ms > 20000 && !g_pc_usb_host_detected && !g_provision.is_ap_setup_mode()) {
-        g_bullet.start_usb_host_tasks();
+    // and NOT in SoftAP setup mode (unless user explicitly selected FORCE_HOST in the UI).
+    if (g_usb_mode_pref == "FORCE_HOST") {
+        g_bullet.force_start_usb_host_tasks();
+    } else if (g_usb_mode_pref == "AUTO") {
+        if (now_ms > 20000 && !g_pc_usb_host_detected && !g_provision.is_ap_setup_mode()) {
+            g_bullet.start_usb_host_tasks();
+        } else if (!g_bullet.usb_tasks_started()) {
+            if (g_pc_usb_host_detected) {
+                g_bullet.set_usb_status("PC_USB_LATCHED");
+            } else if (g_provision.is_ap_setup_mode()) {
+                g_bullet.set_usb_status("AP_SETUP_MODE");
+            } else {
+                g_bullet.set_usb_status("BOOT_WAIT_20S");
+            }
+        }
     }
 
     // Side [KEY] button (GPIO18): dismisses AP setup banner on RLCD or advances PRS cycle
