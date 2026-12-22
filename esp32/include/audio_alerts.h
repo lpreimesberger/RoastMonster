@@ -18,6 +18,9 @@
 #else
 #include "pins_rlcd42.h"
 #endif
+#ifdef BOARD_BEANZILLA
+#include "pins_beanzilla.h"
+#endif
 
 #ifdef ARDUINO
 #include <Arduino.h>
@@ -29,10 +32,18 @@ namespace bulletspy {
 
 class BoardPeripherals {
 public:
+#ifdef BOARD_BEANZILLA
+    static constexpr uint8_t PIEZO_LEDC_CH = 7;
+#endif
 #ifdef ARDUINO
     void begin() {
 #ifdef BOARD_FNK0104B
         pinMode(fnk0104b::PIN_BTN_BOOT, INPUT_PULLUP);
+#ifdef BOARD_BEANZILLA
+        ledcSetup(PIEZO_LEDC_CH, 2000, 10);
+        ledcAttachPin(beanzilla::PIN_PIEZO, PIEZO_LEDC_CH);
+        ledcWrite(PIEZO_LEDC_CH, 0);
+#endif
 #else
         pinMode(rlcd42::PIN_BTN_KEY, INPUT_PULLUP);
         pinMode(rlcd42::PIN_BTN_BOOT, INPUT_PULLUP);
@@ -132,7 +143,11 @@ public:
     }
 
     void play_tone(uint16_t freq_hz, uint16_t duration_ms) {
-#ifdef BOARD_FNK0104B
+#if defined(BOARD_BEANZILLA)
+        ledcWriteTone(PIEZO_LEDC_CH, freq_hz);
+        delay(duration_ms);
+        ledcWrite(PIEZO_LEDC_CH, 0);
+#elif defined(BOARD_FNK0104B)
         (void)freq_hz;
         (void)duration_ms;
         return;

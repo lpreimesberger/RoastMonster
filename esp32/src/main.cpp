@@ -75,6 +75,13 @@ static OtaManager       g_ota;
 static AsyncWebServer   g_server(80);
 static AsyncWebSocket   g_ws("/ws");
 
+// BeanzillaBoard has a dedicated roaster port, so it needs no flash window at boot.
+#ifdef BOARD_BEANZILLA
+static constexpr uint32_t USB_HOST_DELAY_MS = 0;
+#else
+static constexpr uint32_t USB_HOST_DELAY_MS = 10000;
+#endif
+
 static uint32_t g_last_poll_ms         = 0;
 static uint32_t g_last_sensor_ms       = 0;
 static uint32_t g_last_sd_log_ms       = 0;
@@ -407,7 +414,7 @@ void loop() {
     } else if (g_usb_mode_pref == "AUTO") {
         // Keep a 10s flash window at boot, then start USB Host (even in AP setup mode).
         // Hold KEY (RLCD42) or BOOT (FNK0104B) at power-on to keep USB Serial debug mode.
-        if (now_ms > 10000) {
+        if (now_ms > USB_HOST_DELAY_MS) {
             g_bullet.start_usb_host_tasks();
         } else if (!g_bullet.usb_tasks_started()) {
             g_bullet.set_usb_status("BOOT_WAIT_10S");
