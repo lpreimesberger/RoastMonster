@@ -198,6 +198,22 @@ public:
             tft_.drawString(buf, 170, 104, 2);
             tft_.setTextPadding(0);
 
+#ifdef BOARD_BEANZILLA
+            auto probe = [this](const char* label, float v, int right_x) {
+                char s[20];
+                if (std::isnan(v)) std::snprintf(s, sizeof(s), "%s ---", label);
+                else               std::snprintf(s, sizeof(s), "%s %.1fC", label, v);
+                tft_.setTextDatum(TR_DATUM);
+                tft_.setTextColor(COL_TEXT, COL_CARD);
+                tft_.setTextPadding(72);
+                tft_.drawString(s, right_x, 58, 1);
+                tft_.setTextPadding(0);
+                tft_.setTextDatum(TL_DATUM);
+            };
+            probe("BT", st.probe_bt_c, 152);
+            probe("ET", st.probe_et_c, 310);
+#endif
+
             // --- 4. Sparkline Chart (y=132..184) ---
             draw_chart(st);
         }
@@ -232,7 +248,11 @@ public:
                 tft_.drawString("NO ROASTER DETECTED", WIDTH / 2, 86, 2);
                 tft_.setTextColor(COL_TEXT, COL_HDR);
                 tft_.drawString("Attach Aillio Bullet via", WIDTH / 2, 112, 2);
+#ifdef BOARD_BEANZILLA
+                tft_.drawString("the ROASTER USB-C port", WIDTH / 2, 132, 2);
+#else
                 tft_.drawString("USB Y-Cable to begin", WIDTH / 2, 132, 2);
+#endif
                 tft_.setTextDatum(TL_DATUM);
             }
             if (state_changed || std::strcmp(prev_usb_status_, st.usb_status) != 0) {

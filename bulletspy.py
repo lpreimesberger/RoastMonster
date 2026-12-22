@@ -1523,6 +1523,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       <div id="inlet" class="sub">Inlet: --.- °C | ΔP: --.- Pa</div>
     </div>
     <div class="card">
+      <div class="label">Board Probes BT / ET</div>
+      <div id="probes" class="val">--.- / --.-</div>
+    </div>
+    <div class="card">
       <div class="label">Roast Energy / Status</div>
       <div id="energy" class="val">--.- Wh</div>
       <div id="mode" class="sub">Source: --</div>
@@ -2225,6 +2229,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       document.getElementById('rpm').textContent =
         `Blower: ${d.fan_rpm} RPM | Drum: ${d.drum_rpm || '--'} RPM`;
       document.getElementById('exhaust').textContent = `${d.exhaust_temp_c.toFixed(1)} °C`;
+      const probe = v => (typeof v === 'number' ? v.toFixed(1) : '--.-');
+      document.getElementById('probes').textContent = `${probe(d.probe_bt_c)} / ${probe(d.probe_et_c)} °C`;
       document.getElementById('inlet').textContent =
         `Inlet: ${(d.inlet_temp_c || 0).toFixed(1)} °C | ΔP: ${(d.diff_pressure_pa || 0).toFixed(1)} Pa`;
       document.getElementById('energy').textContent = `${(d.energy_used_wh || 0).toFixed(1)} Wh`;
