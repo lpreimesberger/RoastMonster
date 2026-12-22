@@ -51,6 +51,8 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra esp32/test/test_native.cpp -o /tmp/test_native
           /tmp/test_native
+          g++ -std=c++17 -O2 -Wall -Wextra esp32/test/test_max31856.cpp -o /tmp/test_max31856
+          /tmp/test_max31856
 
       - name: Build Waveshare ESP32-S3-RLCD-4.2 Firmware
         working-directory: esp32
