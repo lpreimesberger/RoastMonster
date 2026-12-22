@@ -13,7 +13,11 @@
 #include <cstdint>
 
 #include "bullet_protocol.h"
+#ifdef BOARD_FNK0104B
+#include "pins_fnk0104b.h"
+#else
 #include "pins_rlcd42.h"
+#endif
 
 #ifdef ARDUINO
 #include <Arduino.h>
@@ -27,6 +31,9 @@ class BoardPeripherals {
 public:
 #ifdef ARDUINO
     void begin() {
+#ifdef BOARD_FNK0104B
+        pinMode(fnk0104b::PIN_BTN_BOOT, INPUT_PULLUP);
+#else
         pinMode(rlcd42::PIN_BTN_KEY, INPUT_PULLUP);
         pinMode(rlcd42::PIN_BTN_BOOT, INPUT_PULLUP);
         pinMode(rlcd42::PIN_PA_ENABLE, OUTPUT);
@@ -35,12 +42,20 @@ public:
         Wire.begin(rlcd42::PIN_I2C_SDA, rlcd42::PIN_I2C_SCL, 400000);
         init_es8311_codec();
         init_i2s_speaker();
+#endif
     }
 
     /**
      * @brief Reads the onboard SHTC3 sensor (0x70) and 18650 battery divider (GPIO4).
      */
     void poll_sensors(float& out_temp_c, float& out_rh_pct, float& out_bat_v, uint8_t& out_bat_pct) {
+#ifdef BOARD_FNK0104B
+        out_temp_c  = 24.0f;
+        out_rh_pct  = 45.0f;
+        out_bat_v   = 0.0f;
+        out_bat_pct = 0;
+        return;
+#else
         // 1. Read 18650 battery voltage (GPIO4 via 3.0x voltage divider)
         uint32_t mv = analogReadMilliVolts(rlcd42::PIN_BAT_ADC);
         float vbat = (mv / 1000.0f) * rlcd42::BAT_DIVIDER_RATIO;
@@ -75,6 +90,7 @@ public:
             out_temp_c = std::round((-45.0f + 175.0f * (static_cast<float>(raw_t) / 65535.0f)) * 10.0f) / 10.0f;
             out_rh_pct = std::round((100.0f * (static_cast<float>(raw_rh) / 65535.0f)) * 10.0f) / 10.0f;
         }
+#endif
     }
 
     /**
@@ -116,6 +132,11 @@ public:
     }
 
     void play_tone(uint16_t freq_hz, uint16_t duration_ms) {
+#ifdef BOARD_FNK0104B
+        (void)freq_hz;
+        (void)duration_ms;
+        return;
+#else
         if (!i2s_ready_ || freq_hz == 0) return;
         digitalWrite(rlcd42::PIN_PA_ENABLE, HIGH);
 
@@ -138,6 +159,7 @@ public:
             written_samples += chunk;
         }
         digitalWrite(rlcd42::PIN_PA_ENABLE, LOW);
+#endif
     }
 
 private:
@@ -147,6 +169,7 @@ private:
     bool near_chime_played_ = false;
     bool drop_chime_played_ = false;
 
+#ifndef BOARD_FNK0104B
     void write_es8311_reg(uint8_t reg, uint8_t val) {
         Wire.beginTransmission(rlcd42::I2C_ADDR_ES8311);
         Wire.write(reg);
@@ -191,6 +214,7 @@ private:
             i2s_ready_ = true;
         }
     }
+#endif
 #endif
 };
 

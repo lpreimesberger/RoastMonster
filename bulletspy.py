@@ -1438,8 +1438,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     </div>
     <div class="header-right">
       <button id="audio-toggle" title="Toggle Web Audio synthesizer chimes">🔊 Chimes: ON</button>
-      <button id="test-preheat-btn" title="Preview Preheat Complete chime">🔔 Test Preheat</button>
-      <button id="test-drop-btn" title="Preview Target Reached Drop alarm">🚨 Test Drop</button>
       <select id="usb-mode-select" title="USB Host / Simulation Mode" style="background:#262936;color:#f3f4f6;border:1px solid #374151;border-radius:6px;padding:6px 10px;font-family:inherit;font-size:0.85rem;cursor:pointer;">
         <option value="AUTO">USB: Auto</option>
         <option value="FORCE_HOST">USB: Force Host</option>
@@ -1610,7 +1608,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
 <script>
   const history = [];
-  const MAX_POINTS = 240; // 60s at 4Hz
+  const MAX_POINTS = 1200; // 5 min at 4Hz
   const canvas = document.getElementById('trace-canvas');
   const ctx = canvas.getContext('2d');
 
@@ -1685,16 +1683,17 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   let targetReachedFired = false;
   let targetAcknowledged = false;
 
-  function showBanner(msg, styleClass = '', repeatTargetAlarm = false) {
+  function showBanner(msg, styleClass = '', repeatKind = null) {
     bannerEl.className = `alert-banner active ${styleClass}`;
     bannerTextEl.textContent = msg;
+    targetAcknowledged = false;
     if (alarmInterval) {
       clearInterval(alarmInterval);
       alarmInterval = null;
     }
-    if (repeatTargetAlarm) {
+    if (repeatKind) {
       alarmInterval = setInterval(() => {
-        if (!targetAcknowledged && audioEnabled) playChime('target');
+        if (!targetAcknowledged && audioEnabled) playChime(repeatKind);
       }, 3200);
     }
   }
@@ -1717,22 +1716,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     if (audioEnabled) ensureAudio();
     audioToggleBtn.textContent = audioEnabled ? '🔊 Chimes: ON' : '🔇 Chimes: MUTED';
     audioToggleBtn.style.color = audioEnabled ? 'var(--text)' : 'var(--muted)';
-  });
-
-  document.getElementById('test-preheat-btn').addEventListener('click', () => {
-    audioEnabled = true;
-    audioToggleBtn.textContent = '🔊 Chimes: ON';
-    playChime('preheat');
-    showBanner('🔔 PREHEAT COMPLETE — DRUM AT CHARGE TEMPERATURE (READY TO DROP GREEN BEANS)', 'ready', false);
-  });
-
-  document.getElementById('test-drop-btn').addEventListener('click', () => {
-    audioEnabled = true;
-    audioToggleBtn.textContent = '🔊 Chimes: ON';
-    targetAcknowledged = false;
-    playChime('target');
-    const tgt = parseFloat(document.getElementById('target-temp-input').value) || 215;
-    showBanner(`🚨 TARGET TEMPERATURE REACHED (${tgt.toFixed(1)} °C) — ROAST DONE, DROP BEANS NOW!`, 'critical', true);
   });
 
   // Target temperature & presets
@@ -1804,8 +1787,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       ctx.strokeStyle = color;
       ctx.lineWidth = 2;
       ctx.beginPath();
+      const denom = Math.max(1, history.length - 1);
       history.forEach((pt, idx) => {
-        const x = (idx / (MAX_POINTS - 1)) * w;
+        const x = (idx / denom) * w;
         const norm = (getter(pt) - lo) / (hi - lo || 1);
         const y = h - Math.max(0, Math.min(1, norm)) * (h - 16) - 8;
         if (idx === 0) ctx.moveTo(x, y);
@@ -1845,10 +1829,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     // 1. Preheat Complete detection (transition into CHARGE / 0x04)
     if (lastCycle !== null && lastCycle !== 'CHARGE' && d.cycle === 'CHARGE') {
       playChime('preheat');
-      showBanner('🔔 PREHEAT COMPLETE — READY TO CHARGE GREEN BEANS!', 'ready', false);
+      showBanner('🔔 PREHEAT COMPLETE — READY TO CHARGE GREEN BEANS!', 'ready', 'preheat');
     }
-    // Auto-clear drop alarm if roaster enters COOLING/COOLDOWN
-    if (lastCycle !== d.cycle && (d.cycle === 'COOLING' || d.cycle === 'COOLDOWN')) {
+    // Auto-clear preheat alarm once beans are charged, and drop alarm on COOLING/COOLDOWN
+    if (lastCycle !== d.cycle && ((lastCycle === 'CHARGE' && d.cycle === 'ROASTING') || d.cycle === 'COOLING' || d.cycle === 'COOLDOWN')) {
       clearBanner();
     }
     lastCycle = d.cycle;
@@ -1858,7 +1842,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       if (d.roast_stage_short === 'FIRST CRACK') {
         playChime('milestone');
         if (!targetReachedFired) {
-          showBanner('🔥 FIRST CRACK REACHED — WATCH DEVELOPMENT TIME & RoR', '', false);
+          showBanner('🔥 FIRST CRACK REACHED — WATCH DEVELOPMENT TIME & RoR', '', 'milestone');
         }
       } else if (d.roast_stage_short === 'MAILLARD') {
         playChime('milestone');
@@ -1914,7 +1898,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         showBanner(
           `🚨 TARGET TEMPERATURE REACHED (${currentTemp.toFixed(1)} °C >= ${targetTemp.toFixed(1)} °C) — ROAST DONE, DROP BEANS!`,
           'critical',
-          true
+          'target'
         );
       }
     } else {
@@ -1923,7 +1907,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       if (d.cycle === 'ROASTING' && delta <= 2.5 && !approachingFired) {
         approachingFired = true;
         playChime('approaching');
-        showBanner(`⚡ APPROACHING TARGET — ${delta.toFixed(1)} °C TO DROP (${targetTemp.toFixed(1)} °C)`, '', false);
+        showBanner(`⚡ APPROACHING TARGET — ${delta.toFixed(1)} °C TO DROP (${targetTemp.toFixed(1)} °C)`, '', 'approaching');
       }
       // Reset if temperature drops well below target (e.g. new roast)
       if (delta > 6.0) {

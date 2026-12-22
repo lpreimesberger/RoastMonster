@@ -26,8 +26,13 @@
 #include "bullet_protocol.h"
 #include "dashboard_html.h"
 #include "ota_updater.h"
+#ifdef BOARD_FNK0104B
+#include "pins_fnk0104b.h"
+#include "tft_display.h"
+#else
 #include "pins_rlcd42.h"
 #include "st7305_rlcd.h"
+#endif
 #include "usb_bullet_host.h"
 #include "wifi_provision.h"
 
@@ -37,7 +42,11 @@ using namespace bulletspy;
 // never overflows the default 8 KB Arduino loopTask stack during GitHub Release OTA checks.
 SET_LOOP_TASK_STACK_SIZE(32 * 1024);
 
+#ifdef BOARD_FNK0104B
+static TftDisplay       g_display;
+#else
 static ST7305Display    g_display;
+#endif
 static BoardPeripherals g_peripherals;
 static ProvisionManager g_provision;
 static BulletUsbHost    g_bullet;
@@ -69,8 +78,11 @@ static void apply_usb_mode_pref(const String& pref) {
 
 static void check_pc_usb_host_latch() {
     if (USB_SERIAL_JTAG.int_raw.sof_int_raw ||
-        USB_SERIAL_JTAG.fram_num.sof_frame_index != 0 ||
-        HWCDC::isPlugged()) {
+        USB_SERIAL_JTAG.fram_num.sof_frame_index != 0
+#if ARDUINO_USB_CDC_ON_BOOT
+        || HWCDC::isPlugged()
+#endif
+    ) {
         g_pc_usb_host_detected = true;
     }
 }
@@ -286,8 +298,12 @@ void setup() {
     // 1. Initialize onboard I2C, SHTC3, ES8311 DAC, and side buttons
     g_peripherals.begin();
 
-    // Escape hatch: Hold the side [KEY] button (GPIO18) at power-on to keep USB Serial debug mode
+    // Escape hatch: Hold the user/boot button at power-on to keep USB Serial debug mode
+#ifdef BOARD_FNK0104B
+    bool hold_key_at_boot = (digitalRead(fnk0104b::PIN_BTN_BOOT) == LOW);
+#else
     bool hold_key_at_boot = (digitalRead(rlcd42::PIN_BTN_KEY) == LOW);
+#endif
     if (hold_key_at_boot) {
         delay(300);
         Serial.println("[BulletSpy S3] KEY held at boot -> USB Host skipped (Serial Debug Active)");
@@ -356,24 +372,47 @@ void loop() {
         }
     }
 
-    // Only switch USB pins (GPIO19/20) to USB Host Mode when NO PC USB host enumerated us at boot
-    // and NOT in SoftAP setup mode (unless user explicitly selected FORCE_HOST in the UI).
     if (g_usb_mode_pref == "FORCE_HOST") {
         g_bullet.force_start_usb_host_tasks();
     } else if (g_usb_mode_pref == "AUTO") {
-        if (now_ms > 20000 && !g_pc_usb_host_detected && !g_provision.is_ap_setup_mode()) {
+        // Keep a 10s flash window at boot, then start USB Host (even in AP setup mode).
+        // Hold KEY (RLCD42) or BOOT (FNK0104B) at power-on to keep USB Serial debug mode.
+        if (now_ms > 10000) {
             g_bullet.start_usb_host_tasks();
         } else if (!g_bullet.usb_tasks_started()) {
-            if (g_pc_usb_host_detected) {
-                g_bullet.set_usb_status("PC_USB_LATCHED");
-            } else if (g_provision.is_ap_setup_mode()) {
-                g_bullet.set_usb_status("AP_SETUP_MODE");
-            } else {
-                g_bullet.set_usb_status("BOOT_WAIT_20S");
-            }
+            g_bullet.set_usb_status("BOOT_WAIT_10S");
         }
     }
 
+    // Hardware button & touchscreen input
+#ifdef BOARD_FNK0104B
+    bool key_state = digitalRead(fnk0104b::PIN_BTN_BOOT);
+    if (key_state == LOW && g_last_key_state == HIGH) {
+        if (g_provision.show_ap_banner()) {
+            g_provision.dismiss_ap_banner();
+        } else {
+            std::vector<std::string> pkts;
+            g_bullet.dispatch_command("prs", 0, false, pkts);
+        }
+    }
+    g_last_key_state = key_state;
+
+    TouchAction ta = g_display.poll_touch_action(g_provision.show_ap_banner(), g_bullet.snapshot().allow_write);
+    if (ta != TouchAction::NONE) {
+        std::vector<std::string> pkts;
+        switch (ta) {
+            case TouchAction::DISMISS_AP:  g_provision.dismiss_ap_banner(); break;
+            case TouchAction::PRS:         g_bullet.dispatch_command("prs", 0, false, pkts); break;
+            case TouchAction::HEATER_UP:   g_bullet.dispatch_command("heater_up", 0, false, pkts); break;
+            case TouchAction::HEATER_DOWN: g_bullet.dispatch_command("heater_down", 0, false, pkts); break;
+            case TouchAction::FAN_UP:      g_bullet.dispatch_command("fan_up", 0, false, pkts); break;
+            case TouchAction::FAN_DOWN:    g_bullet.dispatch_command("fan_down", 0, false, pkts); break;
+            case TouchAction::DRUM_UP:     g_bullet.dispatch_command("drum_up", 0, false, pkts); break;
+            case TouchAction::DRUM_DOWN:   g_bullet.dispatch_command("drum_down", 0, false, pkts); break;
+            default: break;
+        }
+    }
+#else
     // Side [KEY] button (GPIO18): dismisses AP setup banner on RLCD or advances PRS cycle
     bool key_state = digitalRead(rlcd42::PIN_BTN_KEY);
     if (key_state == LOW && g_last_key_state == HIGH) {
@@ -386,6 +425,7 @@ void loop() {
         }
     }
     g_last_key_state = key_state;
+#endif
 
     // Poll onboard SHTC3 ambient sensor + 18650 battery voltage every 2 seconds
     if ((now_ms - g_last_sensor_ms) >= 2000) {
@@ -410,8 +450,8 @@ void loop() {
         // Check audio alarms (Charge Ready, First Crack, Approaching Target, Drop Now)
         g_peripherals.check_roast_alarms(snap);
 
-        // Render and push 15,000-byte frame to the 400x300 ST7305 RLCD (<15ms over 10MHz SPI)
-        g_display.render_dashboard(snap, g_provision.status_label(), g_provision.show_ap_banner());
+        // Render and push frame to the display
+        g_display.render_dashboard(snap, g_provision.status_label(), g_provision.show_ap_banner(), g_provision.ap_ssid());
         g_display.display();
 
         // Broadcast 4Hz JSON snapshot to any connected browser WebSockets

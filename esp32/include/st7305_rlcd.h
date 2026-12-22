@@ -285,7 +285,8 @@ public:
      * @brief Renders the full 400x300 Paper-Like Roast Telemetry UI into the
      *        1-bit framebuffer, including Beanzilla Coffee Worldwide branding.
      */
-    void render_dashboard(const BulletState& st, const char* ip_or_status, bool ap_setup_mode = false) {
+    void render_dashboard(const BulletState& st, const char* ip_or_status, bool ap_setup_mode = false,
+                          const char* ap_ssid = "BULLETSPY-SETUP") {
         clear(false); // Paper white background
 
         // --- 1. Top Inverted Header Bar (400 x 24) ---
@@ -318,12 +319,26 @@ public:
             fill_rect(16, 54, WIDTH - 32, 24, true);
             draw_text(28, 60, "WIFI SETUP MODE ACTIVE (CAPTIVE PORTAL)", 1, false);
             draw_text(28, 92,  "1. JOIN WIFI NETWORK:", 1, true);
-            draw_text(40, 108, "BULLETSPY-SETUP", 2, true);
+            draw_text(40, 108, (ap_ssid && ap_ssid[0]) ? ap_ssid : "BULLETSPY-SETUP", 2, true);
             draw_text(28, 136, "2. OPEN BROWSER TO:", 1, true);
             draw_text(40, 152, "HTTP://192.168.4.1", 2, true);
             draw_text(28, 182, "3. OR PLACE /SDCARD/CONFIG.JSON ON MICROSD", 1, true);
             draw_text(28, 202, "   PRESS SIDE [KEY] BUTTON TO DISMISS", 1, true);
             draw_bitmap_1bit(WIDTH - 80, 96, BEANZILLA_MINI_BITMAP_W, BEANZILLA_MINI_BITMAP_H,
+                             BEANZILLA_MINI_BITMAP, true);
+            return;
+        }
+
+        if (std::strcmp(st.mode, "WAITING_USB") == 0) {
+            draw_rect(16, 68, WIDTH - 32, 160, true);
+            fill_rect(16, 68, WIDTH - 32, 24, true);
+            draw_text(28, 74, "NO ROASTER DETECTED (USB HOST)", 1, false);
+            draw_text(28, 110, "ATTACH AILLIO BULLET R1/R2", 2, true);
+            draw_text(28, 136, "VIA USB Y-CABLE TO BEGIN", 2, true);
+            char usb_line[64];
+            std::snprintf(usb_line, sizeof(usb_line), "USB STATUS: %s", st.usb_status);
+            draw_text(28, 176, usb_line, 1, true);
+            draw_bitmap_1bit(WIDTH - 80, 146, BEANZILLA_MINI_BITMAP_W, BEANZILLA_MINI_BITMAP_H,
                              BEANZILLA_MINI_BITMAP, true);
             return;
         }

@@ -14,7 +14,11 @@
 #include <string>
 
 #include "bullet_protocol.h"
+#ifdef BOARD_FNK0104B
+#include "pins_fnk0104b.h"
+#else
 #include "pins_rlcd42.h"
+#endif
 
 #ifdef ARDUINO
 #include <Arduino.h>
@@ -304,7 +308,11 @@ public:
      *        Pins: CLK=21, CMD=38, D0=39.
      */
     bool mount_sdcard() {
+#ifdef BOARD_FNK0104B
+        if (!SD_MMC.setPins(fnk0104b::PIN_SDMMC_CLK, fnk0104b::PIN_SDMMC_CMD, fnk0104b::PIN_SDMMC_D0)) {
+#else
         if (!SD_MMC.setPins(rlcd42::PIN_SDMMC_CLK, rlcd42::PIN_SDMMC_CMD, rlcd42::PIN_SDMMC_D0)) {
+#endif
             sd_mounted_ = false;
             return false;
         }
@@ -559,7 +567,10 @@ public:
 
         // Fallback: Start SoftAP + Captive Portal DNS server
         WiFi.mode(WIFI_AP_STA);
-        WiFi.softAP("BulletSpy-Setup");
+        uint8_t mac[6] = {0};
+        WiFi.macAddress(mac);
+        std::snprintf(ap_ssid_, sizeof(ap_ssid_), "BulletSpy-Setup-%02X%02X", mac[4], mac[5]);
+        WiFi.softAP(ap_ssid_);
         delay(100);
         dns_server_.setErrorReplyCode(DNSReplyCode::NoError);
         dns_server_.start(53, "*", WiFi.softAPIP());
@@ -596,6 +607,7 @@ public:
 
     const DeviceConfig& config() const { return config_; }
     const char* status_label() const { return status_label_; }
+    const char* ap_ssid() const { return ap_ssid_; }
     bool is_ap_setup_mode() const { return ap_mode_active_; }
     bool show_ap_banner() const { return ap_mode_active_ && !ap_banner_dismissed_; }
     void dismiss_ap_banner() { ap_banner_dismissed_ = true; }
@@ -610,6 +622,7 @@ private:
     int32_t best_channel_     = 0;
     bool best_bssid_valid_    = false;
     char status_label_[32]    = "OFFLINE";
+    char ap_ssid_[32]         = "BulletSpy-Setup";
     char last_error_[160]     = {0};
 #ifdef ARDUINO
     String cached_scan_json_;

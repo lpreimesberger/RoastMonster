@@ -42,7 +42,11 @@ namespace bulletspy {
 static constexpr const char* BULLETSPY_FW_VERSION   = "1.1.0";
 static constexpr const char* GITHUB_REPO_SLUG       = "lpreimesberger/RoastMonster";
 static constexpr const char* GITHUB_MANIFEST_ASSET  = "ota_manifest.json";
+#ifdef BOARD_FNK0104B
+static constexpr const char* GITHUB_FIRMWARE_ASSET  = "bulletspy-esp32s3-fnk0104b.bin";
+#else
 static constexpr const char* GITHUB_FIRMWARE_ASSET  = "bulletspy-esp32s3-rlcd42.bin";
+#endif
 
 // ESP32-S3 image header constants (from esp_app_format.h)
 static constexpr uint8_t  ESP_IMAGE_HEADER_MAGIC = 0xE9;
