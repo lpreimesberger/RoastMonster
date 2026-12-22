@@ -89,6 +89,10 @@ struct BulletState {
     uint8_t     battery_pct        = 0;
     float       target_drop_c      = 210.0f;
 
+    // Board-mounted thermocouples (BeanzillaBoard); NAN when absent or faulted
+    float       probe_bt_c         = NAN;
+    float       probe_et_c         = NAN;
+
     // Curve-aware Estimated Time to Drop (ETA countdown)
     int         eta_drop_seconds   = -1;
     char        eta_drop_str[16]   = "--:--";
@@ -492,7 +496,14 @@ inline bool apply_simulated_command(const std::string& action, int value, bool h
  *        BulletSpy web dashboard (/ws and /api/state).
  */
 inline std::string state_to_json(const BulletState& st) {
-    char buf[2560];
+    char buf[3072];
+    auto num = [](float v, char* out, size_t n) {
+        if (std::isnan(v)) std::snprintf(out, n, "null");
+        else               std::snprintf(out, n, "%.1f", v);
+    };
+    char pbt[12], pet[12];
+    num(st.probe_bt_c, pbt, sizeof(pbt));
+    num(st.probe_et_c, pet, sizeof(pet));
     std::snprintf(
         buf, sizeof(buf),
         "{"
@@ -540,6 +551,7 @@ inline std::string state_to_json(const BulletState& st) {
         "\"room_humidity_pct\":%.1f,"
         "\"battery_v\":%.2f,"
         "\"battery_pct\":%u,"
+        "\"probe_bt_c\":%s,\"probe_et_c\":%s,"
         "\"target_drop_c\":%.1f,"
         "\"eta_drop_seconds\":%d,"
         "\"eta_drop_str\":\"%s\","
@@ -596,6 +608,7 @@ inline std::string state_to_json(const BulletState& st) {
         st.room_humidity_pct,
         st.battery_v,
         st.battery_pct,
+        pbt, pet,
         st.target_drop_c,
         st.eta_drop_seconds,
         st.eta_drop_str,

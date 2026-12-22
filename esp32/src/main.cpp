@@ -38,6 +38,26 @@
 
 using namespace bulletspy;
 
+#ifdef BOARD_BEANZILLA
+#include <SPI.h>
+#include "max31856.h"
+#include "pins_beanzilla.h"
+struct TcBus {
+    SPIClass& spi;
+    int cs;
+    void transfer(uint8_t* b, size_t n) {
+        spi.beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE1));
+        digitalWrite(cs, LOW);
+        spi.transfer(b, n);
+        digitalWrite(cs, HIGH);
+        spi.endTransaction();
+    }
+};
+static SPIClass g_tc_spi(FSPI);   // the TFT uses HSPI
+static TcBus g_bus1{g_tc_spi, beanzilla::PIN_TC_CS1}, g_bus2{g_tc_spi, beanzilla::PIN_TC_CS2};
+static Max31856<TcBus> g_tc1(g_bus1), g_tc2(g_bus2);
+#endif
+
 // Allocate a 32 KB stack for loopTask so WiFiClientSecure (mbedtls TLS 1.2/1.3 + ECDSA P-256)
 // never overflows the default 8 KB Arduino loopTask stack during GitHub Release OTA checks.
 SET_LOOP_TASK_STACK_SIZE(32 * 1024);
@@ -298,6 +318,16 @@ void setup() {
     // 1. Initialize onboard I2C, SHTC3, ES8311 DAC, and side buttons
     g_peripherals.begin();
 
+#ifdef BOARD_BEANZILLA
+    for (int cs : {beanzilla::PIN_TC_CS1, beanzilla::PIN_TC_CS2}) {
+        pinMode(cs, OUTPUT);
+        digitalWrite(cs, HIGH);
+    }
+    g_tc_spi.begin(beanzilla::PIN_TC_SCK, beanzilla::PIN_TC_MISO, beanzilla::PIN_TC_MOSI);
+    g_tc1.begin();
+    g_tc2.begin();
+#endif
+
     // Escape hatch: Hold the user/boot button at power-on to keep USB Serial debug mode
 #ifdef BOARD_FNK0104B
     bool hold_key_at_boot = (digitalRead(fnk0104b::PIN_BTN_BOOT) == LOW);
@@ -445,6 +475,9 @@ void loop() {
         double now_sec = now_ms / 1000.0;
 
         g_bullet.poll_step(now_sec);
+#ifdef BOARD_BEANZILLA
+        g_bullet.update_probes(g_tc1.read_c(), g_tc2.read_c());
+#endif
         BulletState snap = g_bullet.snapshot();
 
         // Check audio alarms (Charge Ready, First Crack, Approaching Target, Drop Now)

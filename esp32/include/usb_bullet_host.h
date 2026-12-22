@@ -163,6 +163,12 @@ public:
         state_.battery_pct       = bat_pct;
     }
 
+    void update_probes(float bt_c, float et_c) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        state_.probe_bt_c = bt_c;
+        state_.probe_et_c = et_c;
+    }
+
     void set_allow_write(bool allow) {
         std::lock_guard<std::mutex> lock(mutex_);
         state_.allow_write = allow;

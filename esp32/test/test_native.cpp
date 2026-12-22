@@ -157,7 +157,20 @@ static void test_ota_security_header_guard() {
     std::printf("[PASS] test_ota_security_header_guard (ESP32-S3 0xE9/0x0009 enforced)\n");
 }
 
+static void test_probe_json() {
+    BulletState st;
+    std::string j = state_to_json(st);
+    assert(j.find("\"probe_bt_c\":null") != std::string::npos);
+    st.probe_bt_c = 201.25f;
+    st.probe_et_c = 188.0f;
+    j = state_to_json(st);
+    assert(j.find("\"probe_bt_c\":201.2") != std::string::npos);
+    assert(j.find("\"probe_et_c\":188.0") != std::string::npos);
+    assert(j.back() == '}');
+}
+
 int main() {
+    test_probe_json();
     test_ailliolib_integration();
     test_simulated_state_and_guard();
     test_displays();

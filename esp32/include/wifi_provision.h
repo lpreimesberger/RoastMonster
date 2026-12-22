@@ -593,13 +593,14 @@ public:
         File f = SD_MMC.open("/roasts/latest_roast.csv", FILE_APPEND);
         if (!f) return;
         if (f.size() == 0) {
-            f.println("roast_clock,bean_temp_c,drum_ibts_c,bean_ror_c_min,heater,fan,drum,power_w,stage");
+            f.println("roast_clock,bean_temp_c,drum_ibts_c,bean_ror_c_min,heater,fan,drum,power_w,stage,probe_bt_c,probe_et_c");
         }
-        char line[160];
-        std::snprintf(line, sizeof(line), "%s,%.1f,%.1f,%.1f,%u,%u,%u,%.1f,%s",
+        char line[192];
+        std::snprintf(line, sizeof(line), "%s,%.1f,%.1f,%.1f,%u,%u,%u,%.1f,%s,%.1f,%.1f",
                       st.roast_clock, st.bean_temp_c, st.drum_temp_ibts_c,
                       st.bean_ror_c_min, st.heater_power, st.fan_speed,
-                      st.drum_speed, st.active_power_w, st.roast_stage_short);
+                      st.drum_speed, st.active_power_w, st.roast_stage_short,
+                      st.probe_bt_c, st.probe_et_c);
         f.println(line);
         f.close();
     }
