@@ -94,6 +94,13 @@ def generate_keypair(priv_out: Path) -> None:
     print(pub_pem)
 
 
+# board -> (manifest file name, manifest display name)
+BOARDS = {
+    "rlcd42": ("ota_manifest.json", "BulletSpy S3 (Waveshare ESP32-S3-RLCD-4.2)"),
+    "beanzilla": ("ota_manifest_beanzilla.json", "BulletSpy S3 (BeanzillaBoard)"),
+}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="BulletSpy S3 OTA Manifest & Signature Builder")
     parser.add_argument("--gen-key", type=Path, help="Generate a new ECDSA P-256 keypair and exit")
@@ -101,6 +108,7 @@ def main() -> int:
     parser.add_argument("--version", type=str, default="1.1.0", help="Semantic version string")
     parser.add_argument("--repo", type=str, default="lpreimesberger/RoastMonster", help="GitHub owner/repo")
     parser.add_argument("--out-dir", type=Path, default=Path("dist"), help="Output directory for release assets")
+    parser.add_argument("--board", choices=sorted(BOARDS), default="rlcd42", help="Hardware target")
     args = parser.parse_args()
 
     if args.gen_key:
@@ -114,12 +122,14 @@ def main() -> int:
     verify_esp32s3_binary(args.firmware)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    out_bin = args.out_dir / "bulletspy-esp32s3-rlcd42.bin"
+    manifest_name, board_name = BOARDS[args.board]
+    bin_name = f"bulletspy-esp32s3-{args.board}.bin"
+    out_bin = args.out_dir / bin_name
     shutil.copy2(args.firmware, out_bin)
 
     sha256_hex = hashlib.sha256(out_bin.read_bytes()).hexdigest()
-    sha_file = args.out_dir / "bulletspy-esp32s3-rlcd42.bin.sha256"
-    sha_file.write_text(f"{sha256_hex}  bulletspy-esp32s3-rlcd42.bin\n", encoding="utf-8")
+    sha_file = args.out_dir / f"{bin_name}.sha256"
+    sha_file.write_text(f"{sha256_hex}  {bin_name}\n", encoding="utf-8")
 
     priv_pem = os.environ.get("BEANZILLA_OTA_PRIVATE_KEY", "").strip()
     sig_hex = ""
@@ -129,7 +139,7 @@ def main() -> int:
     clean_ver = args.version.lstrip("vV")
     tag = f"v{clean_ver}"
     manifest = {
-        "name": "BulletSpy S3 (Waveshare ESP32-S3-RLCD-4.2)",
+        "name": board_name,
         "vendor": "Beanzilla Coffee Worldwide LLC",
         "license": "PolyForm-Shield-1.0.0",
         "version": clean_ver,
@@ -138,10 +148,10 @@ def main() -> int:
         "size_bytes": out_bin.stat().st_size,
         "sha256": sha256_hex,
         "signature": sig_hex,
-        "firmware_url": f"https://github.com/{args.repo}/releases/download/{tag}/bulletspy-esp32s3-rlcd42.bin",
+        "firmware_url": f"https://github.com/{args.repo}/releases/download/{tag}/{bin_name}",
     }
 
-    manifest_path = args.out_dir / "ota_manifest.json"
+    manifest_path = args.out_dir / manifest_name
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     print(f"[OK] Verified ESP32-S3 header (0xE9 / 0x0009)")

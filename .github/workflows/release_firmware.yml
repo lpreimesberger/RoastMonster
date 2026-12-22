@@ -58,6 +58,10 @@ jobs:
         working-directory: esp32
         run: pio run -e waveshare_esp32s3_rlcd42
 
+      - name: Build BeanzillaBoard Firmware
+        working-directory: esp32
+        run: pio run -e beanzilla_s3
+
       - name: Package & Sign OTA Firmware Artifacts
         env:
           BEANZILLA_OTA_PRIVATE_KEY: ${{ secrets.BEANZILLA_OTA_PRIVATE_KEY }}
@@ -72,6 +76,12 @@ jobs:
             --version "${VER}" \
             --repo "${GITHUB_REPOSITORY}" \
             --out-dir dist
+          python3 esp32/sign_ota.py \
+            --board beanzilla \
+            --firmware esp32/.pio/build/beanzilla_s3/firmware.bin \
+            --version "${VER}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --out-dir dist
 
       - name: Upload OTA Firmware Build Artifacts
         uses: actions/upload-artifact@v4
@@ -81,6 +91,9 @@ jobs:
             dist/bulletspy-esp32s3-rlcd42.bin
             dist/bulletspy-esp32s3-rlcd42.bin.sha256
             dist/ota_manifest.json
+            dist/bulletspy-esp32s3-beanzilla.bin
+            dist/bulletspy-esp32s3-beanzilla.bin.sha256
+            dist/ota_manifest_beanzilla.json
 
       - name: Publish GitHub Release (on v*.*.* tag push)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -91,3 +104,6 @@ jobs:
             dist/bulletspy-esp32s3-rlcd42.bin
             dist/bulletspy-esp32s3-rlcd42.bin.sha256
             dist/ota_manifest.json
+            dist/bulletspy-esp32s3-beanzilla.bin
+            dist/bulletspy-esp32s3-beanzilla.bin.sha256
+            dist/ota_manifest_beanzilla.json

@@ -41,10 +41,15 @@ namespace bulletspy {
 
 static constexpr const char* BULLETSPY_FW_VERSION   = "1.1.0";
 static constexpr const char* GITHUB_REPO_SLUG       = "lpreimesberger/RoastMonster";
+// BeanzillaBoard also defines BOARD_FNK0104B, so it must be tested first.
+#if defined(BOARD_BEANZILLA)
+static constexpr const char* GITHUB_MANIFEST_ASSET  = "ota_manifest_beanzilla.json";
+static constexpr const char* GITHUB_FIRMWARE_ASSET  = "bulletspy-esp32s3-beanzilla.bin";
+#elif defined(BOARD_FNK0104B)
 static constexpr const char* GITHUB_MANIFEST_ASSET  = "ota_manifest.json";
-#ifdef BOARD_FNK0104B
 static constexpr const char* GITHUB_FIRMWARE_ASSET  = "bulletspy-esp32s3-fnk0104b.bin";
 #else
+static constexpr const char* GITHUB_MANIFEST_ASSET  = "ota_manifest.json";
 static constexpr const char* GITHUB_FIRMWARE_ASSET  = "bulletspy-esp32s3-rlcd42.bin";
 #endif
 
