@@ -103,18 +103,20 @@ public:
     }
 
     void render_dashboard(const BulletState& st, const char* net_badge, bool show_ap_banner,
-                          const char* ap_ssid = "BulletSpy-Setup") {
+                          const char* ap_ssid = "BulletSpy-Setup", const char* code = "") {
 #ifdef ARDUINO
         const bool is_waiting = (std::strcmp(st.mode, "WAITING_USB") == 0);
         const bool state_changed = (last_screen_ != ScreenMode::DASHBOARD ||
                                     prev_ap_banner_ != show_ap_banner ||
-                                    prev_waiting_ != is_waiting);
+                                    prev_waiting_ != is_waiting ||
+                                    prev_allow_write_ != st.allow_write);
         if (state_changed) {
             tft_.fillScreen(COL_BG);
             draw_static_chrome(st.allow_write);
             last_screen_    = ScreenMode::DASHBOARD;
             prev_ap_banner_ = show_ap_banner;
             prev_waiting_   = is_waiting;
+            prev_allow_write_ = st.allow_write;
             prev_usb_status_[0] = '\0';
         }
 
@@ -135,7 +137,11 @@ public:
         tft_.setTextDatum(MR_DATUM);
         tft_.setTextColor(COL_CYAN, COL_HDR);
         tft_.setTextPadding(144);
-        tft_.drawString(net_badge ? net_badge : "NO WIFI", WIDTH - 6, 12, 2);
+        tft_.drawString(net_badge ? net_badge : "NO WIFI", WIDTH - 6, 7, 1);
+        char code_line[24];
+        std::snprintf(code_line, sizeof(code_line), "CODE %s", code ? code : "");
+        tft_.setTextColor(COL_TEXT, COL_HDR);
+        tft_.drawString(code_line, WIDTH - 6, 17, 1);
         tft_.setTextPadding(0);
         tft_.setTextDatum(TL_DATUM);
 
@@ -198,6 +204,22 @@ public:
             tft_.drawString(buf, 170, 104, 2);
             tft_.setTextPadding(0);
 
+#ifdef BOARD_BEANZILLA
+            auto probe = [this](const char* label, float v, int right_x) {
+                char s[20];
+                if (std::isnan(v)) std::snprintf(s, sizeof(s), "%s ---", label);
+                else               std::snprintf(s, sizeof(s), "%s %.1fC", label, v);
+                tft_.setTextDatum(TR_DATUM);
+                tft_.setTextColor(COL_TEXT, COL_CARD);
+                tft_.setTextPadding(72);
+                tft_.drawString(s, right_x, 58, 1);
+                tft_.setTextPadding(0);
+                tft_.setTextDatum(TL_DATUM);
+            };
+            probe("BT", st.probe_bt_c, 152);
+            probe("ET", st.probe_et_c, 310);
+#endif
+
             // --- 4. Sparkline Chart (y=132..184) ---
             draw_chart(st);
         }
@@ -212,15 +234,17 @@ public:
                 tft_.drawRoundRect(16, 60, WIDTH - 32, 120, 8, COL_AMBER);
                 tft_.setTextDatum(MC_DATUM);
                 tft_.setTextColor(COL_AMBER, COL_HDR);
-                tft_.drawString("WI-FI SETUP MODE", WIDTH / 2, 82, 2);
+                tft_.drawString("WI-FI SETUP MODE", WIDTH / 2, 76, 2);
                 tft_.setTextColor(COL_TEXT, COL_HDR);
                 char ap_line[48];
                 std::snprintf(ap_line, sizeof(ap_line), "Join AP: %s", ap_ssid ? ap_ssid : "BulletSpy-Setup");
-                tft_.drawString(ap_line, WIDTH / 2, 108, 2);
+                tft_.drawString(ap_line, WIDTH / 2, 98, 2);
                 tft_.setTextColor(COL_CYAN, COL_HDR);
-                tft_.drawString("Open http://192.168.4.1", WIDTH / 2, 130, 2);
+                tft_.drawString("Open http://192.168.4.1", WIDTH / 2, 118, 2);
+                tft_.setTextColor(COL_TEXT, COL_HDR);
+                tft_.drawString(code_line, WIDTH / 2, 140, 2);
                 tft_.setTextColor(COL_EMERALD, COL_HDR);
-                tft_.drawString("[ TAP ANYWHERE TO DISMISS ]", WIDTH / 2, 158, 2);
+                tft_.drawString("[ TAP ANYWHERE TO DISMISS ]", WIDTH / 2, 164, 2);
                 tft_.setTextDatum(TL_DATUM);
             }
         } else if (is_waiting) {
@@ -232,7 +256,11 @@ public:
                 tft_.drawString("NO ROASTER DETECTED", WIDTH / 2, 86, 2);
                 tft_.setTextColor(COL_TEXT, COL_HDR);
                 tft_.drawString("Attach Aillio Bullet via", WIDTH / 2, 112, 2);
+#ifdef BOARD_BEANZILLA
+                tft_.drawString("the ROASTER USB-C port", WIDTH / 2, 132, 2);
+#else
                 tft_.drawString("USB Y-Cable to begin", WIDTH / 2, 132, 2);
+#endif
                 tft_.setTextDatum(TL_DATUM);
             }
             if (state_changed || std::strcmp(prev_usb_status_, st.usb_status) != 0) {
@@ -250,6 +278,7 @@ public:
         (void)net_badge;
         (void)show_ap_banner;
         (void)ap_ssid;
+        (void)code;
 #endif
     }
 
@@ -316,6 +345,7 @@ private:
     ScreenMode last_screen_       = ScreenMode::NONE;
     bool       prev_ap_banner_    = false;
     bool       prev_waiting_      = false;
+    bool       prev_allow_write_  = false;
     char       prev_usb_status_[48] = {0};
     bool       touch_ready_       = false;
     bool       was_pressed_    = false;

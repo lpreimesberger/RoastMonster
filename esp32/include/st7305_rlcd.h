@@ -286,7 +286,7 @@ public:
      *        1-bit framebuffer, including Beanzilla Coffee Worldwide branding.
      */
     void render_dashboard(const BulletState& st, const char* ip_or_status, bool ap_setup_mode = false,
-                          const char* ap_ssid = "BULLETSPY-SETUP") {
+                          const char* ap_ssid = "BULLETSPY-SETUP", const char* code = "") {
         clear(false); // Paper white background
 
         // --- 1. Top Inverted Header Bar (400 x 24) ---
@@ -301,8 +301,11 @@ public:
             int len = static_cast<int>(std::strlen(ip_or_status));
             int tx = WIDTH - (len * 6) - 6;
             if (tx < 245) tx = 245;
-            draw_text(tx, 8, ip_or_status, 1, false);
+            draw_text(tx, 3, ip_or_status, 1, false);
         }
+        char code_line[24];
+        std::snprintf(code_line, sizeof(code_line), "CODE %s", code ? code : "");
+        draw_text(WIDTH - static_cast<int>(std::strlen(code_line)) * 6 - 6, 14, code_line, 1, false);
 
         // --- 2. Sub-header Status Strip (y = 25..42) ---
         char sub[80];
@@ -320,10 +323,12 @@ public:
             draw_text(28, 60, "WIFI SETUP MODE ACTIVE (CAPTIVE PORTAL)", 1, false);
             draw_text(28, 92,  "1. JOIN WIFI NETWORK:", 1, true);
             draw_text(40, 108, (ap_ssid && ap_ssid[0]) ? ap_ssid : "BULLETSPY-SETUP", 2, true);
-            draw_text(28, 136, "2. OPEN BROWSER TO:", 1, true);
-            draw_text(40, 152, "HTTP://192.168.4.1", 2, true);
-            draw_text(28, 182, "3. OR PLACE /SDCARD/CONFIG.JSON ON MICROSD", 1, true);
-            draw_text(28, 202, "   PRESS SIDE [KEY] BUTTON TO DISMISS", 1, true);
+            draw_text(28, 130, "2. OPEN BROWSER TO:", 1, true);
+            draw_text(40, 146, "HTTP://192.168.4.1", 2, true);
+            draw_text(28, 168, "3. ENTER THIS CODE:", 1, true);
+            draw_text(40, 184, code ? code : "", 2, true);
+            draw_text(28, 212, "OR PLACE /CONFIG.JSON ON MICROSD", 1, true);
+            draw_text(28, 232, "PRESS SIDE [KEY] BUTTON TO DISMISS", 1, true);
             draw_bitmap_1bit(WIDTH - 80, 96, BEANZILLA_MINI_BITMAP_W, BEANZILLA_MINI_BITMAP_H,
                              BEANZILLA_MINI_BITMAP, true);
             return;
