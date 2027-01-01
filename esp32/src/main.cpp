@@ -22,6 +22,7 @@
 #include <ESPAsyncWebServer.h>
 #include <soc/usb_serial_jtag_struct.h>
 
+#include "access_code.h"
 #include "audio_alerts.h"
 #include "bullet_protocol.h"
 #include "dashboard_html.h"
@@ -71,6 +72,7 @@ static BoardPeripherals g_peripherals;
 static ProvisionManager g_provision;
 static BulletUsbHost    g_bullet;
 static OtaManager       g_ota;
+static AccessGuard      g_access;
 
 static AsyncWebServer   g_server(80);
 static AsyncWebSocket   g_ws("/ws");
@@ -123,28 +125,40 @@ static void send_gzipped_dashboard(AsyncWebServerRequest* req) {
     req->send(res);
 }
 
+static AccessResult check_code(AsyncWebServerRequest* req) {
+    String given;
+    if (req->hasHeader("X-BulletSpy-Code"))  given = req->header("X-BulletSpy-Code");
+    else if (req->hasParam("code", true))    given = req->getParam("code", true)->value();
+    return g_access.check(given.c_str(), millis());
+}
+
+// Everything that changes something must pass this: it needs the code from the screen.
+// Sends the refusal itself and returns false when the code is not right.
+static bool allow_or_refuse(AsyncWebServerRequest* req, AccessResult result) {
+    switch (result) {
+        case AccessResult::OK:
+            return true;
+        case AccessResult::LOCKED:
+            req->send(429, "application/json",
+                      "{\"ok\":false,\"detail\":\"Too many wrong codes. Wait 15 seconds and try again.\"}");
+            return false;
+        case AccessResult::WRONG:
+            req->send(401, "application/json",
+                      "{\"ok\":false,\"detail\":\"Wrong code. Use the 8 digits on the BulletSpy screen.\"}");
+            return false;
+        default:
+            req->send(401, "application/json",
+                      "{\"ok\":false,\"detail\":\"Enter the 8-digit code from the BulletSpy screen.\"}");
+            return false;
+    }
+}
+
+// The WebSocket only sends telemetry. Commands go through /api/command, which checks the code.
 static void on_ws_event(AsyncWebSocket* /*server*/, AsyncWebSocketClient* client,
-                        AwsEventType type, void* arg, uint8_t* data, size_t len) {
+                        AwsEventType type, void* /*arg*/, uint8_t* /*data*/, size_t /*len*/) {
     if (type == WS_EVT_CONNECT) {
         std::string snap = state_to_json(g_bullet.snapshot());
         client->text(snap.c_str(), snap.size());
-    } else if (type == WS_EVT_DATA) {
-        AwsFrameInfo* info = static_cast<AwsFrameInfo*>(arg);
-        if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT) {
-            JsonDocument doc;
-            if (deserializeJson(doc, data, len) == DeserializationError::Ok) {
-                const char* action = doc["action"] | "";
-                if (std::strcmp(action, "usb_mode") == 0) {
-                    const char* mode_val = doc["value"] | "AUTO";
-                    apply_usb_mode_pref(String(mode_val));
-                    return;
-                }
-                bool has_val = !doc["value"].isNull();
-                int val = doc["value"] | 0;
-                std::vector<std::string> pkts;
-                g_bullet.dispatch_command(action, val, has_val, pkts);
-            }
-        }
     }
 }
 
@@ -184,6 +198,7 @@ static void setup_http_routes() {
 
     // Trigger GitHub Release HTTPS download + SHA-256/ECDSA verified flash
     g_server.on("/api/ota/github", HTTP_POST, [](AsyncWebServerRequest* req) {
+        if (!allow_or_refuse(req, check_code(req))) return;
         g_pending_gh_ota = true;
         req->send(200, "application/json",
                   "{\"ok\":true,\"detail\":\"Downloading & verifying GitHub Release on ESP32-S3 (watch RLCD screen)...\"}");
@@ -193,6 +208,13 @@ static void setup_http_routes() {
     g_server.on(
         "/api/ota/upload", HTTP_POST,
         [](AsyncWebServerRequest* req) {
+            AccessResult access = req->_tempObject ? *static_cast<AccessResult*>(req->_tempObject)
+                                                   : check_code(req);
+            if (!allow_or_refuse(req, access)) return;
+            if (!req->_tempObject) {
+                req->send(400, "application/json", "{\"ok\":false,\"detail\":\"No firmware file received\"}");
+                return;
+            }
             JsonDocument res;
             res["ok"]     = g_ota.browser_upload_ok();
             res["sha256"] = g_ota.last_sha256_hex();
@@ -205,6 +227,13 @@ static void setup_http_routes() {
             }
         },
         [](AsyncWebServerRequest* req, const String& /*filename*/, size_t index, uint8_t* data, size_t len, bool final) {
+            // Check the code once per request, before the first byte reaches flash.
+            if (!req->_tempObject) {
+                req->_tempObject = malloc(sizeof(AccessResult));   // the request frees it
+                if (!req->_tempObject) return;
+                *static_cast<AccessResult*>(req->_tempObject) = check_code(req);
+            }
+            if (*static_cast<AccessResult*>(req->_tempObject) != AccessResult::OK) return;
             if (index == 0) {
                 g_ota.begin_browser_upload();
             }
@@ -223,8 +252,28 @@ static void setup_http_routes() {
         req->send(200, "application/json", json.c_str());
     });
 
-    // Wi-Fi & device configuration handler (supports both GET query params and POST body params)
-    g_server.on("/api/wifi", HTTP_ANY, [](AsyncWebServerRequest* req) {
+    // Lets the dashboard check a code before saving it in the browser
+    g_server.on("/api/unlock", HTTP_POST, [](AsyncWebServerRequest* req) {
+        if (!allow_or_refuse(req, check_code(req))) return;
+        req->send(200, "application/json", "{\"ok\":true}");
+    });
+
+    // Turns roaster control on (enable=1) or off (enable=0), without a reboot
+    g_server.on("/api/control", HTTP_POST, [](AsyncWebServerRequest* req) {
+        if (!allow_or_refuse(req, check_code(req))) return;
+        if (!req->hasParam("enable", true)) {
+            req->send(400, "application/json", "{\"ok\":false,\"detail\":\"Missing enable\"}");
+            return;
+        }
+        bool enable = req->getParam("enable", true)->value() == "1";
+        g_provision.save_allow_write(enable);
+        g_bullet.set_allow_write(enable);
+        req->send(200, "application/json", "{\"ok\":true}");
+    });
+
+    // Wi-Fi & device configuration handler
+    g_server.on("/api/wifi", HTTP_POST, [](AsyncWebServerRequest* req) {
+        if (!allow_or_refuse(req, check_code(req))) return;
         auto get_p = [req](const char* name, const char* def_val) -> String {
             if (req->hasParam(name, false)) return req->getParam(name, false)->value();
             if (req->hasParam(name, true))  return req->getParam(name, true)->value();
@@ -255,7 +304,9 @@ static void setup_http_routes() {
         "/api/command", HTTP_POST,
         [](AsyncWebServerRequest* /*req*/) {},
         nullptr,
-        [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t /*index*/, size_t /*total*/) {
+        [](AsyncWebServerRequest* req, uint8_t* data, size_t len, size_t index, size_t /*total*/) {
+            if (index != 0) return;
+            if (!allow_or_refuse(req, check_code(req))) return;
             JsonDocument doc;
             if (deserializeJson(doc, data, len) != DeserializationError::Ok) {
                 req->send(400, "application/json", "{\"ok\":false,\"detail\":\"Invalid JSON\"}");
@@ -369,6 +420,8 @@ void setup() {
     g_bullet.begin(cfg.allow_write, hold_key_at_boot);
     g_bullet.set_target_drop(cfg.target_drop_c);
 
+    g_access.begin(g_provision.access_code());
+
     // 5. Start Async HTTP + WebSocket Server
     setup_http_routes();
 
@@ -457,8 +510,9 @@ void loop() {
             g_provision.dismiss_ap_banner();
         } else {
             std::vector<std::string> pkts;
-            g_bullet.dispatch_command("prs", 0, false, pkts);
-            g_peripherals.play_tone(1046, 60);
+            if (g_bullet.dispatch_command("prs", 0, false, pkts)) {
+                g_peripherals.play_tone(1046, 60);
+            }
         }
     }
     g_last_key_state = key_state;
@@ -491,7 +545,8 @@ void loop() {
         g_peripherals.check_roast_alarms(snap);
 
         // Render and push frame to the display
-        g_display.render_dashboard(snap, g_provision.status_label(), g_provision.show_ap_banner(), g_provision.ap_ssid());
+        g_display.render_dashboard(snap, g_provision.status_label(), g_provision.show_ap_banner(),
+                                   g_provision.ap_ssid(), g_provision.access_code_label());
         g_display.display();
 
         // Broadcast 4Hz JSON snapshot to any connected browser WebSockets

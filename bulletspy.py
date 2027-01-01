@@ -1550,6 +1550,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <div>
       <span class="label">COMMAND DISPATCH HOOKS</span>
       <div id="write-status" class="sub">Read-only mode active (safe polling only)</div>
+      <form id="code-form" style="display:none;margin-top:8px;gap:8px;">
+        <input id="code-input" inputmode="numeric" maxlength="9" autocomplete="off" placeholder="Code from screen"
+               aria-label="8-digit code from the BulletSpy screen"
+               style="width:150px;background:#090a0d;color:#f3f4f6;border:1px solid #3b4054;border-radius:6px;padding:6px 10px;font-family:inherit;font-size:16px;">
+        <button type="submit">Unlock</button>
+      </form>
+      <button id="control-toggle" type="button" style="display:none;margin-top:8px;"></button>
+      <div id="code-msg" class="sub" role="status" style="color:#ef4444;"></div>
     </div>
     <div class="btn-group">
       <button class="cmd-btn" data-action="prs" disabled>PRS (Advance Cycle)</button>
@@ -1807,18 +1815,54 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     plotLine(p => p.drum_ror_c_min, -5, 30, '#f59e0b');
   }
 
-  async function sendCmd(action, value) {
+  // The ESP32 board asks for the 8-digit code on its screen before it changes anything.
+  let boardCode = localStorage.getItem('bulletspy_code') || '';
+  let controlOn = false;
+  const codeMsg = document.getElementById('code-msg');
+
+  async function boardPost(path, headers, body, code = boardCode) {
     try {
-      const body = value !== undefined ? { action, value } : { action };
-      await fetch('/api/command', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
+      if (code) headers['X-BulletSpy-Code'] = code;
+      const res = await fetch(path, { method: 'POST', headers, body });
+      if (res.ok) {
+        codeMsg.textContent = '';
+        return true;
+      }
+      if (res.status === 401) {
+        boardCode = '';
+        localStorage.removeItem('bulletspy_code');
+      }
+      const info = await res.json().catch(() => ({}));
+      codeMsg.textContent = info.detail || `Request failed (${res.status})`;
     } catch (e) {
       console.error('Command error:', e);
+      codeMsg.textContent = 'Could not reach BulletSpy.';
     }
+    return false;
   }
+
+  function sendCmd(action, value) {
+    const body = value !== undefined ? { action, value } : { action };
+    return boardPost('/api/command', { 'Content-Type': 'application/json' }, JSON.stringify(body));
+  }
+
+  document.getElementById('code-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const input = document.getElementById('code-input');
+    const code = input.value.replace(/\\D/g, '');
+    if (code.length !== 8) {
+      codeMsg.textContent = 'The code is 8 digits. It is on the BulletSpy screen.';
+      return;
+    }
+    if (await boardPost('/api/unlock', {}, undefined, code)) {
+      boardCode = code;
+      localStorage.setItem('bulletspy_code', code);
+      input.value = '';
+    }
+  });
+
+  document.getElementById('control-toggle').addEventListener('click', () =>
+    boardPost('/api/control', {}, new URLSearchParams({ enable: controlOn ? '0' : '1' })));
 
   document.querySelectorAll('.cmd-btn').forEach(btn => {
     btn.addEventListener('click', () => sendCmd(btn.dataset.action));
@@ -2258,9 +2302,20 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
       const writeStatus = document.getElementById('write-status');
       document.querySelectorAll('.cmd-btn').forEach(btn => {
-        btn.disabled = !d.allow_write;
+        btn.disabled = !d.allow_write || (d.code_required && !boardCode);
       });
-      if (d.allow_write) {
+      controlOn = d.allow_write;
+      const toggle = document.getElementById('control-toggle');
+      document.getElementById('code-form').style.display = d.code_required && !boardCode ? 'flex' : 'none';
+      toggle.style.display = d.code_required && boardCode ? 'inline-block' : 'none';
+      toggle.textContent = d.allow_write ? 'Turn off roaster control' : 'Turn on roaster control';
+      if (d.code_required && !boardCode) {
+        writeStatus.textContent = 'Locked. Enter the 8-digit code from the BulletSpy screen.';
+        writeStatus.style.color = '#9ca3af';
+      } else if (d.code_required && !d.allow_write) {
+        writeStatus.textContent = 'Roaster control is off';
+        writeStatus.style.color = '#9ca3af';
+      } else if (d.allow_write) {
         writeStatus.textContent = 'WRITE MODE ENABLED — Commands dispatch with STM32 CRC-32';
         writeStatus.style.color = '#f59e0b';
       } else {

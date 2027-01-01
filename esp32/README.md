@@ -40,7 +40,7 @@ pio run -t upload
 1. On first boot with no saved Wi-Fi credentials, the RLCD screen displays the **Wi-Fi Setup Banner** and broadcasts the **`BulletSpy-Setup`** hotspot.
 2. Join **`BulletSpy-Setup`** on your phone or laptop.
 3. A setup page automatically opens (or browse to **`http://192.168.4.1`**).
-4. Enter your Wi-Fi SSID & password, choose your hostname (`bulletspy`), set your default Target Drop Temp, and tap **Save & Connect**.
+4. Enter the 8-digit code from the BulletSpy screen and your Wi-Fi SSID & password, choose your hostname (`bulletspy`), set your default Target Drop Temp, and tap **Save & Connect**.
 5. Settings are saved to internal **NVS flash** and the header bar on the RLCD screen will show your LAN IP address. Open **`http://bulletspy.local`** in any browser!
    *(Even if you are roasting somewhere without Wi-Fi, you can tap the **side `KEY` button** to dismiss the setup banner on the RLCD screen, or open `http://192.168.4.1/dashboard` directly against the ESP32's hotspot.)*
 
@@ -51,7 +51,7 @@ pio run -t upload
      "wifi_ssid": "MyRoasteryWiFi",
      "wifi_password": "secretpassword",
      "hostname": "bulletspy",
-     "allow_write": true,
+     "allow_write": false,
      "target_drop_c": 210.0
    }
    ```
@@ -65,7 +65,30 @@ The board needs a powered OTG adapter and its own battery. Put the roaster on th
 port and the board on its `PC` port. If the Bullet R2 isn't detected, see
 [USB_RESET.md](USB_RESET.md) for wiring and for the short USB reset the R2 needs.
 
-**Roaster control is on by default:** once connected, the `KEY` button (`BOOT` on the Freenove) acts as PRS.
+### Turning on roaster control
+
+BulletSpy only watches the roaster until you turn control on.
+
+1. Open the dashboard and type the **8-digit code from the top right of the BulletSpy screen**. That
+   browser remembers it.
+2. Click **Turn on roaster control**.
+
+The dashboard buttons, touch buttons and the `KEY` button (PRS; `BOOT` on the Freenove) now work. The
+setting survives a restart. Controls on the device itself never ask for the code.
+
+- **Needs the code:** roaster commands, settings, Wi-Fi changes, and firmware updates from the web page.
+- **Doesn't need it:** watching the temperatures and the roast.
+- Five wrong codes lock code entry for everyone for about 12 seconds.
+- If `/config.json` on the SD card has `allow_write`, it overrides the web setting at every start.
+- **Updating from an older version turns control off once.** Turn it back on as above.
+- Anyone who can see the screen can read the code. The page is plain HTTP, so use a Wi-Fi network you
+  trust. The setup hotspot has no password: do the setup at home, not at a show.
+
+To update over Wi-Fi from a command line:
+
+```bash
+curl -H "X-BulletSpy-Code: 12345678" -F firmware=@firmware.bin http://bulletspy.local/api/ota/upload
+```
 
 To flash either board without mixing them up, use `./flash.sh color` (Freenove 2.8") or
 `./flash.sh bw` (Waveshare 4.2").
@@ -74,7 +97,7 @@ To flash either board without mixing them up, use `./flash.sh color` (Freenove 2
 
 ## Re-Syncing the Embedded Web Dashboard
 
-Whenever you edit the HTML/CSS/JS inside [`../bulletspy.py`](../bulletspy.py), regenerate [`include/dashboard_html.h`](include/dashboard_html.h) (`~11.8 KB` gzipped `PROGMEM`) with:
+Whenever you edit the HTML/CSS/JS inside [`../bulletspy.py`](../bulletspy.py), regenerate [`include/dashboard_html.h`](include/dashboard_html.h) (`~13.6 KB` gzipped `PROGMEM`) with:
 
 ```bash
 ../venv/bin/python sync_dashboard.py
@@ -85,7 +108,8 @@ Whenever you edit the HTML/CSS/JS inside [`../bulletspy.py`](../bulletspy.py), r
 ## Running the Desktop C++17 Unit Tests (No Hardware Required)
 
 ```bash
-g++ -std=c++17 -O2 -Wall -Wextra test/test_native.cpp -o /tmp/test_bulletspy_esp32 && /tmp/test_bulletspy_esp32
+pio pkg install -e waveshare_esp32s3_rlcd42   # first time only: downloads AillioLib
+./test/run_native.sh
 ```
 
 ---

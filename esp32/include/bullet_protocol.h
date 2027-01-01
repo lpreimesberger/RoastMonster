@@ -512,6 +512,7 @@ inline std::string state_to_json(const BulletState& st) {
         "\"model\":\"%s\","
         "\"protocol\":%u,"
         "\"allow_write\":%s,"
+        "\"code_required\":true,"
         "\"usb_mode_pref\":\"%s\","
         "\"usb_status\":\"%s\","
         "\"cycle_id\":%u,"

@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "../include/access_code.h"
 #include "../include/bullet_protocol.h"
 #include "../include/ota_updater.h"
 #include "../include/st7305_rlcd.h"
@@ -169,7 +170,47 @@ static void test_probe_json() {
     assert(j.back() == '}');
 }
 
+static void test_access_code() {
+    AccessGuard g;
+    assert(g.check("12345678", 0) == AccessResult::WRONG);      // no code set: nothing gets in
+    assert(!g.begin("1234567") && !g.begin("1234567a") && !g.begin(nullptr));
+
+    g = AccessGuard();
+    assert(g.begin("04271983"));
+    assert(g.check("04271983", 0) == AccessResult::OK);
+    assert(g.check("0427 1983", 0) == AccessResult::OK);
+    for (int i = 0; i < 50; ++i) assert(g.check("", 0) == AccessResult::MISSING);   // costs no tries
+
+    const char* bad[] = {"04271984", "0427198", "042719830", "x", "    "};
+    for (const char* b : bad) assert(g.check(b, 1000) == AccessResult::WRONG);
+    assert(g.check("04271983", 1000) == AccessResult::LOCKED);  // even the right code has to wait
+    assert(g.check("04271983", 12999) == AccessResult::LOCKED);
+    assert(g.check("04271983", 13000) == AccessResult::OK);
+    assert(g.check("00000000", 13000) == AccessResult::WRONG);  // success did not reset the limit
+    assert(g.check("00000000", 13000) == AccessResult::LOCKED);
+
+    // One hour of non-stop guessing, across the millis() rollover
+    g = AccessGuard();
+    g.begin("04271983");
+    int guesses = 0;
+    for (uint32_t t = 0; t < 3600000; t += 10) {
+        if (g.check("00000000", 0xFFFFFFFFu - 1800000u + t) == AccessResult::WRONG) guesses++;
+    }
+    assert(guesses >= 300 && guesses <= 305);
+
+    char label[10];
+    format_access_code("04271983", label, sizeof(label));
+    assert(std::strcmp(label, "0427 1983") == 0);
+
+    BulletState st;
+    assert(!st.allow_write);
+    std::string j = state_to_json(st);
+    assert(j.find("\"code_required\":true") != std::string::npos);
+    std::printf("[PASS] test_access_code (%d guesses per hour)\n", guesses);
+}
+
 int main() {
+    test_access_code();
     test_probe_json();
     test_ailliolib_integration();
     test_simulated_state_and_guard();

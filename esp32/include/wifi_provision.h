@@ -2,7 +2,7 @@
 /**
  * @file wifi_provision.h
  * @brief Zero-Cable Wi-Fi Provisioning, MicroSD Config Loader, Captive Portal,
- *        mDNS (bulletspy.local), OTA Updater, and MicroSD Roast CSV Logger.
+ *        mDNS (bulletspy.local), Access Code, and MicroSD Roast CSV Logger.
  *
  * SPDX-License-Identifier: PolyForm-Shield-1.0.0
  * Copyright (c) 2026 Beanzilla Coffee Worldwide LLC. All rights reserved.
@@ -13,6 +13,7 @@
 #include <cstring>
 #include <string>
 
+#include "access_code.h"
 #include "bullet_protocol.h"
 #ifdef BOARD_FNK0104B
 #include "pins_fnk0104b.h"
@@ -23,7 +24,6 @@
 #ifdef ARDUINO
 #include <Arduino.h>
 #include <ArduinoJson.h>
-#include <ArduinoOTA.h>
 #include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <FS.h>
@@ -38,7 +38,7 @@ struct DeviceConfig {
     char  wifi_ssid[64]     = {0};
     char  wifi_password[64] = {0};
     char  hostname[32]      = "bulletspy";
-    bool  allow_write       = true;
+    bool  allow_write       = false;
     float target_drop_c     = 210.0f;
 };
 
@@ -89,7 +89,11 @@ static constexpr const char* CAPTIVE_PORTAL_HTML = R"HTML(<!DOCTYPE html>
     <p>ESP32-S3 connects to <b>2.4 GHz</b> Wi-Fi networks. Tap a network below or type your SSID.</p>
     <div id="statusBox" class="status-box"></div>
 
-    <div style="display:flex;justify-content:space-between;align-items:center">
+    <label>Code From the BulletSpy Screen (8 digits)</label>
+    <input type="text" id="code" name="code" form="wifiForm" placeholder="1234 5678" inputmode="numeric"
+           maxlength="9" autocomplete="off" required>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px">
       <label style="margin:0">Available 2.4 GHz Networks (Tap to Select)</label>
       <button type="button" class="btn-sec" onclick="loadScan(true)">Rescan</button>
     </div>
@@ -97,7 +101,7 @@ static constexpr const char* CAPTIVE_PORTAL_HTML = R"HTML(<!DOCTYPE html>
       <div class="net-item"><span class="net-meta">Scanning 2.4 GHz band...</span></div>
     </div>
 
-    <form id="wifiForm" method="GET" action="/api/wifi" onsubmit="return submitWifi(event)">
+    <form id="wifiForm" method="POST" action="/api/wifi" onsubmit="return submitWifi(event)">
       <label>Wi-Fi Network (2.4 GHz SSID)</label>
       <input type="text" id="ssid" name="ssid" placeholder="Select above or type SSID"
              autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" required>
@@ -116,8 +120,8 @@ static constexpr const char* CAPTIVE_PORTAL_HTML = R"HTML(<!DOCTYPE html>
       <label>Default Target Drop Temp (°C)</label>
       <input type="number" id="drop" name="target_drop_c" value="210" min="180" max="240">
       <div class="row">
-        <input type="checkbox" id="aw" name="allow_write" value="1" checked>
-        <label for="aw" style="margin:0">Enable USB Write Control (Heater/Fan/Drum/PRS)</label>
+        <input type="checkbox" id="aw" name="allow_write" value="1">
+        <label for="aw" style="margin:0">Turn On Roaster Control (Heater/Fan/Drum/PRS)</label>
       </div>
       <button type="submit" id="saveBtn">Save & Connect to Wi-Fi</button>
     </form>
@@ -144,6 +148,9 @@ static constexpr const char* CAPTIVE_PORTAL_HTML = R"HTML(<!DOCTYPE html>
     <button type="button" id="uploadBtn" style="background:#38bdf8;margin-top:12px" onclick="uploadLocalOta()">Upload &amp; Flash .bin</button>
   </div>
 <script>
+const codeEl = document.getElementById('code');
+codeEl.value = localStorage.getItem('bulletspy_code') || '';
+function codeHeader() { return { 'X-BulletSpy-Code': codeEl.value.replace(/\D/g, '') }; }
 function showOtaMsg(msg, isErr) {
   const b = document.getElementById('otaStatus');
   b.style.display = 'block';
@@ -173,7 +180,7 @@ function pullGithubOta() {
   const btn = document.getElementById('ghFlashBtn');
   btn.disabled = true;
   showOtaMsg('Downloading & verifying firmware from GitHub Releases... Do not unplug.', false);
-  fetch('/api/ota/github', { method: 'POST' })
+  fetch('/api/ota/github', { method: 'POST', headers: codeHeader() })
     .then(r => r.json())
     .then(d => {
       if (!d.ok) { btn.disabled = false; showOtaMsg(d.detail || 'Update failed', true); return; }
@@ -190,6 +197,7 @@ function uploadLocalOta() {
   fd.append('firmware', f, f.name);
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/ota/upload' + (sha ? ('?sha256=' + encodeURIComponent(sha)) : ''), true);
+  xhr.setRequestHeader('X-BulletSpy-Code', codeHeader()['X-BulletSpy-Code']);
   document.getElementById('otaProgWrap').style.display = 'block';
   document.getElementById('uploadBtn').disabled = true;
   xhr.upload.onprogress = e => {
@@ -235,9 +243,21 @@ function submitWifi(e) {
     target_drop_c: document.getElementById('drop').value
   });
   if (document.getElementById('aw').checked) q.set('allow_write', '1');
-  fetch('/api/wifi?' + q.toString(), { method: 'POST' })
-    .then(r => r.text())
-    .then(html => { document.open(); document.write(html); document.close(); })
+  fetch('/api/wifi', { method: 'POST', headers: codeHeader(), body: q })
+    .then(r => r.text().then(body => {
+      if (r.ok) {
+        localStorage.setItem('bulletspy_code', codeHeader()['X-BulletSpy-Code']);
+        document.open(); document.write(body); document.close();
+        return;
+      }
+      const sb = document.getElementById('statusBox');
+      sb.style.display = 'block';
+      sb.className = 'status-box status-err';
+      sb.textContent = JSON.parse(body).detail;
+      sb.scrollIntoView();
+      btn.textContent = 'Save & Connect to Wi-Fi';
+      btn.disabled = false;
+    }))
     .catch(() => { document.getElementById('wifiForm').submit(); });
   return false;
 }
@@ -262,6 +282,7 @@ function loadScan(rescan) {
       }
       if (d.hostname) document.getElementById('host').value = d.hostname;
       if (d.target_drop_c) document.getElementById('drop').value = d.target_drop_c;
+      if (!rescan) document.getElementById('aw').checked = !!d.allow_write;
       nl.innerHTML = '';
       if (!d.networks || d.networks.length === 0) {
         nl.innerHTML = '<div class="net-item"><span class="net-meta">No 2.4 GHz networks found. Tap Rescan.</span></div>';
@@ -271,7 +292,13 @@ function loadScan(rescan) {
         const div = document.createElement('div');
         div.className = 'net-item';
         div.onclick = () => pickSsid(n.ssid);
-        div.innerHTML = '<b>' + n.ssid + '</b><span class="net-meta">Ch ' + n.channel + ' (' + n.rssi + ' dBm)</span>';
+        // Network names come from strangers' routers: never insert them as HTML.
+        const name = document.createElement('b');
+        name.textContent = n.ssid;
+        const meta = document.createElement('span');
+        meta.className = 'net-meta';
+        meta.textContent = 'Ch ' + n.channel + ' (' + n.rssi + ' dBm)';
+        div.append(name, meta);
         nl.appendChild(div);
       });
     })
@@ -292,7 +319,7 @@ public:
             import_sdcard_config();
         }
         bool connected = connect_sta_or_fallback_ap();
-        setup_ota();
+        load_or_create_access_code();   // after Wi-Fi starts: the radio feeds the random generator
         return connected;
     }
 
@@ -300,7 +327,6 @@ public:
         if (ap_mode_active_) {
             dns_server_.processNextRequest();
         }
-        ArduinoOTA.handle();
     }
 
     /**
@@ -328,7 +354,7 @@ public:
         String ssid = prefs_.getString("ssid", "");
         String pass = prefs_.getString("pass", "");
         String host = prefs_.getString("host", "bulletspy");
-        config_.allow_write   = prefs_.getBool("write", true);
+        config_.allow_write   = prefs_.getBool("ctrl", false);   // old "write" key defaulted to on: ignored
         config_.target_drop_c = prefs_.getFloat("drop_c", 210.0f);
         prefs_.end();
 
@@ -367,7 +393,7 @@ public:
         prefs_.putString("ssid", config_.wifi_ssid);
         prefs_.putString("pass", config_.wifi_password);
         prefs_.putString("host", config_.hostname);
-        prefs_.putBool("write", config_.allow_write);
+        prefs_.putBool("ctrl", config_.allow_write);
         prefs_.putFloat("drop_c", config_.target_drop_c);
         prefs_.end();
     }
@@ -446,6 +472,7 @@ public:
         doc["hostname"]      = config_.hostname;
         doc["target_drop_c"] = config_.target_drop_c;
         doc["last_error"]    = last_error_;
+        doc["allow_write"]   = config_.allow_write;
         JsonArray arr = doc["networks"].to<JsonArray>();
 
         for (int i = 0; i < n; ++i) {
@@ -479,6 +506,7 @@ public:
             if (deserializeJson(doc, cached_scan_json_) == DeserializationError::Ok) {
                 doc["saved_ssid"] = config_.wifi_ssid;
                 doc["last_error"] = last_error_;
+                doc["allow_write"] = config_.allow_write;
                 cached_scan_json_ = "";
                 serializeJson(doc, cached_scan_json_);
             }
@@ -580,9 +608,25 @@ public:
         return false;
     }
 
-    void setup_ota() {
-        ArduinoOTA.setHostname(config_.hostname);
-        ArduinoOTA.begin();
+    void load_or_create_access_code() {
+        prefs_.begin("bulletspy", false);
+        String code = prefs_.getString("code", "");
+        if (!AccessGuard::is_valid(code.c_str())) {
+            char fresh[AccessGuard::DIGITS + 1];
+            std::snprintf(fresh, sizeof(fresh), "%08lu", static_cast<unsigned long>(esp_random() % 100000000UL));
+            code = fresh;
+            prefs_.putString("code", code);
+        }
+        prefs_.end();
+        std::snprintf(access_code_, sizeof(access_code_), "%s", code.c_str());
+        format_access_code(access_code_, access_code_label_, sizeof(access_code_label_));
+    }
+
+    void save_allow_write(bool allow) {
+        config_.allow_write = allow;
+        prefs_.begin("bulletspy", false);
+        prefs_.putBool("ctrl", allow);
+        prefs_.end();
     }
 
     /**
@@ -609,6 +653,8 @@ public:
     const DeviceConfig& config() const { return config_; }
     const char* status_label() const { return status_label_; }
     const char* ap_ssid() const { return ap_ssid_; }
+    const char* access_code() const { return access_code_; }
+    const char* access_code_label() const { return access_code_label_; }
     bool is_ap_setup_mode() const { return ap_mode_active_; }
     bool show_ap_banner() const { return ap_mode_active_ && !ap_banner_dismissed_; }
     void dismiss_ap_banner() { ap_banner_dismissed_ = true; }
@@ -625,6 +671,8 @@ private:
     char status_label_[32]    = "OFFLINE";
     char ap_ssid_[32]         = "BulletSpy-Setup";
     char last_error_[160]     = {0};
+    char access_code_[AccessGuard::DIGITS + 1]       = {0};
+    char access_code_label_[AccessGuard::DIGITS + 2] = {0};
 #ifdef ARDUINO
     String cached_scan_json_;
     Preferences prefs_;
