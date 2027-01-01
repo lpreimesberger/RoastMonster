@@ -59,6 +59,19 @@ pio run -t upload
 
 ---
 
+## Connecting the Roaster
+
+The board needs a powered OTG adapter and its own battery. Put the roaster on the adapter's `DEVICE`
+port and the board on its `PC` port. If the Bullet R2 isn't detected, see
+[USB_RESET.md](USB_RESET.md) for wiring and for the short USB reset the R2 needs.
+
+**Roaster control is on by default:** once connected, the `KEY` button (`BOOT` on the Freenove) acts as PRS.
+
+To flash either board without mixing them up, use `./flash.sh color` (Freenove 2.8") or
+`./flash.sh bw` (Waveshare 4.2").
+
+---
+
 ## Re-Syncing the Embedded Web Dashboard
 
 Whenever you edit the HTML/CSS/JS inside [`../bulletspy.py`](../bulletspy.py), regenerate [`include/dashboard_html.h`](include/dashboard_html.h) (`~11.8 KB` gzipped `PROGMEM`) with:

@@ -24,6 +24,8 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <usb/usb_host.h>
+
+extern TaskHandle_t g_usb_daemon_task;   // usb_short_reset.cpp
 #endif
 
 namespace bulletspy {
@@ -315,7 +317,18 @@ private:
         return millis();
     }
 
+    // The R2 ends each 64-byte frame with an empty packet; skip it and read the next frame.
     int do_transfer(uint8_t ep, uint8_t* buf, size_t len, uint32_t timeout_ms, bool in) {
+        int rc = transfer_once(ep, buf, len, timeout_ms, in);
+        if (in && rc == RC_EMPTY_PACKET) {
+            rc = transfer_once(ep, buf, len, timeout_ms, in);
+        }
+        return rc;
+    }
+
+    static constexpr int RC_EMPTY_PACKET = -6;
+
+    int transfer_once(uint8_t ep, uint8_t* buf, size_t len, uint32_t timeout_ms, bool in) {
         if (!dev_hdl_ || !ep || !xfer_ || len == 0 || len > AILLIO_FRAME_LEN || dev_gone_) {
             return -1;
         }
@@ -346,6 +359,9 @@ private:
             usb_host_endpoint_clear(dev_hdl_, ep);
             return -4;
         }
+        if (in && xfer_->actual_num_bytes == 0) {
+            return RC_EMPTY_PACKET;
+        }
         if (xfer_->actual_num_bytes != static_cast<int>(len)) {
             return -5;
         }
@@ -366,6 +382,7 @@ private:
     }
 
     void usb_daemon_loop() {
+        g_usb_daemon_task = xTaskGetCurrentTaskHandle();
         for (;;) {
             uint32_t event_flags = 0;
             usb_host_lib_handle_events(portMAX_DELAY, &event_flags);
@@ -575,6 +592,7 @@ private:
 
     void usb_poll_loop() {
         for (;;) {
+            uint32_t wait_ms = 250;
             if (dev_gone_) {
                 detach_device();
             }
@@ -620,9 +638,13 @@ private:
                     std::memcpy(state_.raw_pkt2_hex, raw_pkt2_hex_, sizeof(state_.raw_pkt2_hex));
                     state_.mode = "LIVE_USB";
                 }
+                // The R2 streams frames by itself: read straight on, or stale ones queue up.
+                if (roaster_.model == AILLIO_MODEL_R2 && err >= AILLIO_OK) {
+                    wait_ms = 5;
+                }
             }
 
-            vTaskDelay(pdMS_TO_TICKS(250));
+            vTaskDelay(pdMS_TO_TICKS(wait_ms));
         }
     }
 #endif
